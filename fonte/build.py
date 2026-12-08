@@ -73,6 +73,14 @@ CURSOS = [
                      "desc": "Mini projeto do Módulo 0 do curso Excel do Zero: crie seu primeiro arquivo no Excel online, com abas, soma e download."},
                 ],
             },
+            {
+                "num": 1, "nome": "Navegar e digitar", "dados": "dados-m1.js",
+                "desc": "Andar pela planilha com segurança: endereços, seleção, digitar e corrigir, tipos de dado e os atalhos que poupam tempo.",
+                "aulas": [
+                    {"arq": "1-1-linhas-colunas-e-enderecos", "js": "c11.js", "num": "1.1", "titulo": "Linhas, colunas e endereços", "min": 7,
+                     "desc": "Aprenda a ler endereços de células no Excel (C5, A1), selecionar linha e coluna inteiras e usar a Caixa de Nome para ir direto a uma célula. Aula grátis."},
+                ],
+            },
         ],
     },
 ]
@@ -346,6 +354,7 @@ def paginas_aulas(c):
 {rodape}
 {id_js}<script>
 {motor}
+{(src / m["dados"]).read_text(encoding="utf-8") if m.get("dados") else ""}
 {(src / a["js"]).read_text(encoding="utf-8")}
 </script>'''
             titulo, css = f'{a["num"]} · {a["titulo"]} | {c["nome"]} – Hub ReDi', css_cap

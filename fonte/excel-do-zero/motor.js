@@ -7,7 +7,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 const COLS = ["A", "B", "C", "D", "E", "F", "G"];
-const NLIN = 10;
+const NLIN = 10; // linhas padrão; um arquivo pode pedir mais com { linhas: N }
 const GUIAS = ["Arquivo", "Página Inicial", "Inserir", "Desenhar", "Layout da Página", "Fórmulas", "Dados", "Revisão", "Exibir", "Automatizar", "Ajuda"];
 
 // ---------- arquivo padrão do Módulo 0: "Gastos do mês" ----------
@@ -70,7 +70,8 @@ class Janela {
   constructor(host, { interativo = false, aoEvento = null, arquivo = ARQ_GASTOS, editaveis = null, msgTravada = "Neste exercício essa célula está protegida." } = {}) {
     this.inter = interativo; this.aoEvento = aoEvento; this.geracao = 0; this.cfg = arquivo; this.arqInicial = arquivo;
     this.editaveis = editaveis; this.msgTravada = msgTravada; this.editando = false; this.grafOn = false;
-    const linhas = Array.from({ length: NLIN }, (_, i) => '<tr><th data-z="cab-lin" data-r="' + (i + 1) + '">' + (i + 1) + "</th>" + COLS.map((c) => '<td data-z="grade" data-a="' + c + (i + 1) + '"></td>').join("") + "</tr>").join("");
+    this.nlin = arquivo.linhas || NLIN;
+    const linhas = Array.from({ length: this.nlin }, (_, i) => '<tr><th data-z="cab-lin" data-r="' + (i + 1) + '">' + (i + 1) + "</th>" + COLS.map((c) => '<td data-z="grade" data-a="' + c + (i + 1) + '"></td>').join("") + "</tr>").join("");
     host.innerHTML =
       '<div class="xo">' +
       '<div class="xo-top" data-z="titulo" data-p="titulo"><span class="app"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></svg>Excel</span><span class="as" data-p="autosave"></span><span class="arq" data-p="arquivo"></span><span class="salvo" data-p="salvo">· Salvo</span><span class="busca">🔍 Pesquisar</span></div>' +
@@ -199,7 +200,39 @@ class Janela {
     return "#NOME?";
   }
   celulasSel() { return celulas(this.sel.a, this.sel.b); }
-  setSel(a, b = a) { this.sel = { a, b }; this.render(); }
+  setSel(a, b = a) { this.sel = { a, b }; this.render(); const L = limites(a, b); if (!(L.r1 === 1 && L.r2 === this.nlin)) this.mostrarCelula(b); } // coluna inteira não rola
+  mostrarCelula(a) { // rola a grade para a célula ficar à vista (como o Excel faz)
+    const g = $(".xo-grade", this.el), t = this.td(a); if (!g || !t) return;
+    const topo = t.offsetTop - 24, base = t.offsetTop + t.offsetHeight - g.clientHeight + 4;
+    if (topo < g.scrollTop) g.scrollTop = Math.max(0, topo); else if (base > g.scrollTop) g.scrollTop = base;
+  }
+  // ----- Caixa de Nome como "GPS": digitar um endereço e ir até ele -----
+  interpretarEndereco(txt) {
+    const t = String(txt).trim().toUpperCase().replace(/\s+/g, "");
+    if (/^\d+[A-Z]+$/.test(t)) return { erro: "No endereço vem <b>primeiro a letra</b> (coluna) e depois o número (linha): <b>" + t.replace(/^(\d+)([A-Z]+)$/, "$2$1") + "</b>, e não " + t + "." };
+    const m = t.match(/^([A-Z]+)(\d+)$/);
+    if (!m) return { erro: "<b>" + (t || "(vazio)") + "</b> não é um endereço. Um endereço é letra + número, como <b>C5</b>." };
+    if (!COLS.includes(m[1]) || +m[2] < 1 || +m[2] > this.nlin) return { erro: "Nesta tela de treino a grade vai de A1 até <b>" + COLS[COLS.length - 1] + this.nlin + "</b>. No Excel de verdade ela vai até XFD1048576!" };
+    return { a: m[1] + m[2] };
+  }
+  irPara(txt) { const r = this.interpretarEndereco(txt); if (r.a) this.setSel(r.a); return r; }
+  abrirCaixaNome() {
+    const nb = $(".nb", this.el); if ($("input", nb)) return;
+    nb.innerHTML = '<input class="nbin" value="' + this.sel.a + '" spellcheck="false" autocomplete="off" aria-label="Caixa de Nome: digite um endereço">';
+    const inp = $("input", nb); let feito = false;
+    const fim = (ir) => {
+      if (feito) return; feito = true; const txt = inp.value; nb.textContent = this.sel.a;
+      if (!ir) return;
+      const r = this.irPara(txt);
+      if (r.erro) { this.toast(r.erro, "bad", 4200); this.emit({ tipo: "irpara-erro", texto: txt, msg: r.erro }); }
+      else { this.emit({ tipo: "irpara", a: r.a, texto: txt }); this.focarEntrada(); }
+    };
+    inp.addEventListener("keydown", (ev) => { ev.stopPropagation(); if (ev.key === "Enter") { ev.preventDefault(); fim(true); } if (ev.key === "Escape") fim(false); });
+    inp.addEventListener("blur", () => fim(false));
+    inp.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+    inp.addEventListener("mouseup", (ev) => ev.preventDefault(), { once: true }); // o clique que abriu não desfaz a seleção do texto
+    inp.focus(); inp.select();
+  }
   trocarAba(nome) { this.ativa = nome; this.sel = { a: "A1", b: "A1" }; this.render(); }
   setZoom(z) { this.zoom = Math.max(50, Math.min(200, z)); this.render(); }
   setValor(a, v) { this.f().raw[a] = v; this.render(); this.indicarSalvando(); }
@@ -319,7 +352,7 @@ class Janela {
   desenhaGrafico() {
     const g = $(".graf", this.el), G = this.cfg.grafico;
     if (!this.grafOn || !G) { g.classList.remove("on"); return; }
-    const d1 = this.td("D1"), g8 = this.td("G" + Math.min(8, NLIN));
+    const d1 = this.td("D1"), g8 = this.td("G" + Math.min(8, this.nlin));
     const left = d1.offsetLeft + 10, top = d1.offsetTop + 4, w = g8.offsetLeft + g8.offsetWidth - left - 8, h = g8.offsetTop + g8.offsetHeight - top - 4;
     Object.assign(g.style, { left: left + "px", top: top + "px", width: w + "px", height: h + "px" });
     const rot = celulas(G.rot[0], G.rot[1]).map((a) => String(this.valor(a))), val = celulas(G.val[0], G.val[1]).map((a) => { const v = this.valor(a); return typeof v === "number" ? v : 0; });
@@ -347,7 +380,7 @@ class Janela {
     this.emit({ tipo: "edit", a, raw: this.f().raw[a], aba: this.ativa });
   }
   cancelarEdicao() { if (!this.editando) return; this.editando = false; $(".cellin", this.el).value = ""; this.render(); }
-  mover(dc, dr) { const [c, r] = partes(this.sel.a); const nc = Math.max(0, Math.min(COLS.length - 1, c + dc)), nr = Math.max(1, Math.min(NLIN, r + dr)); this.setSel(COLS[nc] + nr); this.focarEntrada(); }
+  mover(dc, dr) { const [c, r] = partes(this.sel.a); const nc = Math.max(0, Math.min(COLS.length - 1, c + dc)), nr = Math.max(1, Math.min(this.nlin, r + dr)); this.setSel(COLS[nc] + nr); this.focarEntrada(); }
   ligar() {
     const el = this.el, inp = $(".cellin", el);
     el.addEventListener("pointerdown", (ev) => {
@@ -362,10 +395,11 @@ class Janela {
       }
       const thc = ev.target.closest(".g th[data-c]"), thr = ev.target.closest(".g th[data-r]");
       if (thc || thr) this.commitEdicao();
-      if (thc) this.setSel(thc.dataset.c + "1", thc.dataset.c + NLIN);
+      if (thc) this.setSel(thc.dataset.c + "1", thc.dataset.c + this.nlin);
       if (thr) this.setSel("A" + thr.dataset.r, COLS[COLS.length - 1] + thr.dataset.r);
       if (z) this.emit({ tipo: "zona", zona: z.dataset.z });
       if (thc || thr) this.emit({ tipo: "sel", ...this.sel });
+      if (z && z.dataset.z === "caixa-nome" && !ev.target.closest("input")) { ev.preventDefault(); this.commitEdicao(); this.abrirCaixaNome(); }
     });
     document.addEventListener("pointermove", (ev) => {
       if (!this.arrastando) return;
@@ -426,7 +460,7 @@ class Janela {
   alvoEl(t) {
     if (typeof t !== "string") return t;
     if (/^[A-G]\d+$/.test(t)) return this.td(t);
-    if (/^[\[.#]/.test(t)) return $(t, this.el);
+    if (/^[\[.#]|^[a-z]+[\[.#]/.test(t)) return $(t, this.el);
     return $('[data-p="' + t + '"]', this.el);
   }
   rel(e) { const b = this.el.getBoundingClientRect(), r = e.getBoundingClientRect(); return { x: r.left - b.left, y: r.top - b.top, w: r.width, h: r.height, W: b.width, H: b.height }; }
@@ -505,6 +539,14 @@ class Janela {
     await this.w(300); await this.tecla("Enter ⏎", 450);
     inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await this.w(400);
+  }
+  async irParaAnim(txt) {
+    await this.moverCursor("nb"); this.anel(); const nb = $(".nb", this.el);
+    nb.innerHTML = '<span class="nbtxt"></span>'; const s = $(".nbtxt", nb); nb.classList.add("editando");
+    await this.w(350);
+    for (const ch of txt) { s.textContent += ch; await this.w(130); }
+    await this.w(300); await this.tecla("Enter ⏎", 450);
+    nb.classList.remove("editando"); this.irPara(txt); await this.w(500);
   }
   async tecla(nome, ms = 700) { const k = $(".key", this.el); k.textContent = nome; k.classList.add("on"); await this.w(ms); k.classList.remove("on"); }
   async digitar(a, texto, vel = 110) {

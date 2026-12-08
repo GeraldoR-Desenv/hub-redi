@@ -53,3 +53,46 @@ const ARQ_CADASTRO = {
 };
 // endereço da célula de um vendedor numa aba (ex.: celulaDe(VEND_SP, "Marcos Rocha", "C") → "C3")
 const celulaDe = (lista, nome, col) => col + (lista.findIndex((v) => v[0] === nome) + 2);
+
+// cópia de um arquivo com algumas células trocadas (para criar exercícios)
+function comAjustes(arq, ajustes, extra = {}) {
+  const c = JSON.parse(JSON.stringify(arq));
+  Object.entries(ajustes).forEach(([aba, cel]) => { const a = c.abas.find((x) => x.nome === aba); Object.entries(cel).forEach(([k, v]) => { if (v === null) delete a.dados[k]; else a.dados[k] = v; }); });
+  return Object.assign(c, extra);
+}
+
+// ---------- 1.5: todas as cidades numa lista só (40 vendedores) ----------
+const VEND_BARUERI = [
+  ["Igor Batista", "(11) 90000-0401", "06401-000", "03/02/2022", 39500],
+  ["Natália Rocha", "(11) 90000-0402", "06454-000", "17/10/2019", 50100],
+  ["Felipe Arruda", "(11) 90000-0403", "06460-030", "24/06/2021", 33800],
+  ["Vanessa Cunha", "(11) 90000-0404", "06403-030", "09/01/2023", 41900],
+  ["Leandro Dias", "(11) 90000-0405", "06420-120", "12/04/2018", 47600],
+  ["Priscila Moraes", "(11) 90000-0406", "06410-000", "30/08/2020", 36300],
+  ["Otávio Ramos", "(11) 90000-0407", "06455-010", "05/05/2024", 24800],
+  ["Bianca Torres", "(11) 90000-0408", "06402-150", "21/11/2021", 45700],
+  ["Henrique Lacerda", "(11) 90000-0409", "06414-007", "14/02/2019", 53400],
+  ["Daniela Fontes", "(11) 90000-0410", "06440-170", "26/09/2022", 38100],
+  ["Caio Mendonça", "(11) 90000-0411", "06465-200", "08/03/2020", 42200],
+  ["Letícia Prado", "(11) 90000-0412", "06422-090", "19/07/2023", 30600],
+  ["Marcelo Viana", "(11) 90000-0413", "06436-000", "02/12/2017", 57800],
+  ["Tatiane Souza", "(11) 90000-0414", "06401-160", "11/06/2021", 40400],
+];
+const GERAL = [].concat(
+  VEND_SP.map((v) => [v[0], "São Paulo", ...v.slice(1)]),
+  VEND_CARAP.map((v) => [v[0], "Carapicuíba", ...v.slice(1)]),
+  VEND_OSASCO.map((v) => [v[0], "Osasco", ...v.slice(1)]),
+  VEND_BARUERI.map((v) => [v[0], "Barueri", ...v.slice(1)])
+);
+const SEM_TELEFONE = "Diego Santos"; // um buraco de propósito: Ctrl+↓ para antes dele
+function montarGeral() {
+  const d = { A1: "Vendedor", B1: "Cidade", C1: "Telefone", D1: "CEP", E1: "Admissão", F1: "Vendas (R$)" };
+  GERAL.forEach((v, i) => { const r = i + 2; ["A", "B", "C", "D", "E", "F"].forEach((c, k) => { if (!(c === "C" && v[0] === SEM_TELEFONE)) d[c + r] = v[k]; }); });
+  return d;
+}
+const CAB_GERAL = Object.fromEntries(["A1", "B1", "C1", "D1", "E1", "F1"].map((a) => [a, { neg: true, fill: true }]));
+const ARQ_GERAL = {
+  nome: "Vendedores - todas as cidades", linhas: 50, larguras: { A: 128, B: 96, C: 118, D: 80, E: 84, F: 92 },
+  abas: [{ nome: "Todos", fmt: CAB_GERAL, dados: montarGeral() }],
+};
+const linhaDe = (nome) => GERAL.findIndex((v) => v[0] === nome) + 2;

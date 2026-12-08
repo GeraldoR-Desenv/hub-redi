@@ -257,6 +257,12 @@ table.g{border-collapse:collapse;table-layout:fixed}
 .xo-fx .nb.editando{box-shadow:inset 0 0 0 2px var(--xg);background:#fff}
 .xo-fx .nb .nbtxt::after{content:"|";animation:pisca 1s steps(1) infinite;color:var(--xg)}
 @keyframes pisca{50%{opacity:0}}
+/* Módulo 1: edição visível, F2, desfazer, número guardado como texto */
+.cellin.ed{opacity:1;background:#fff;padding:0 5px;box-sizing:border-box;font:calc(14px * var(--z)) "Aptos Narrow","Segoe UI",Inter,sans-serif;box-shadow:inset 0 0 0 2px var(--xg);outline:0;pointer-events:auto;color:#111}
+.g td .caret{display:inline-block;width:1px;height:1.05em;background:#111;vertical-align:middle;margin-left:1px;animation:pisca 1s steps(1) infinite}
+.xo-botoes .rb.off{opacity:.38}
+.g td.txtnum{background-image:linear-gradient(135deg,#1e8e3e 0 4px,transparent 4px)}
+.g tr:first-child th{position:sticky;top:0;z-index:4} /* letras das colunas sempre à vista ao rolar */
 
 .logo a{color:inherit;text-decoration:none}
 .navcap{max-width:1040px;margin:0 auto;padding:0 20px 20px}
@@ -325,7 +331,7 @@ const FAIXA =
   GRP("Edição", RB("autosoma", "AutoSoma (Alt+=)", '<span style="font-size:19px;line-height:1">Σ</span><span>AutoSoma</span>', "big"));
 const FORMATOS = ["neg", "ita", "sub", "fill"];
 const NOME_CMD = { neg: "Negrito", ita: "Itálico", sub: "Sublinhado", fill: "Cor de Preenchimento" };
-const MODULO_CMD = { desfazer: 1, refazer: 1, colar: 2, recortar: 2, copiar: 2, fonte: 3, tamanho: 3, bordas: 3, corfonte: 3, esq: 3, centro: 3, dir: 3, quebra: 3, formato: 3, moeda: 3, pct: 3, mil: 3, autosoma: 4 };
+const MODULO_CMD = { colar: 2, recortar: 2, copiar: 2, fonte: 3, tamanho: 3, bordas: 3, corfonte: 3, esq: 3, centro: 3, dir: 3, quebra: 3, formato: 3, moeda: 3, pct: 3, mil: 3, autosoma: 4 };
 const ZONAS = {
   titulo: ["a <b>barra de título</b>", "Ela mostra o nome do arquivo."],
   guias: ["as <b>guias</b> da Faixa de Opções", "Elas trocam o conjunto de botões que aparece embaixo."],
@@ -347,6 +353,12 @@ function limites(a, b) { const [c1, r1] = partes(a), [c2, r2] = partes(b); retur
 function celulas(a, b) { const L = limites(a, b), out = []; for (let r = L.r1; r <= L.r2; r++) for (let c = L.c1; c <= L.c2; c++) out.push(COLS[c] + r); return out; }
 function rotulo(a, b) { const L = limites(a, b); const x = COLS[L.c1] + L.r1, y = COLS[L.c2] + L.r2; return x === y ? x : x + ":" + y; }
 const fmtNum = (v) => String(Math.round(v * 1e10) / 1e10).replace(".", ",");
+// datas: por dentro o Excel guarda uma data como um número (dias desde 30/12/1899, o "número de série")
+function serialDeData(d, m, a) { const t = Date.UTC(a, m - 1, d), dt = new Date(t); if (dt.getUTCFullYear() !== a || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null; return Math.round((t - Date.UTC(1899, 11, 30)) / 864e5); }
+function dataDeSerial(n) { const dt = new Date(Date.UTC(1899, 11, 30) + n * 864e5), p = (x) => String(x).padStart(2, "0"); return p(dt.getUTCDate()) + "/" + p(dt.getUTCMonth() + 1) + "/" + dt.getUTCFullYear(); }
+function lerData(s) { const m = String(s).trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/); if (!m) return null; let a = +m[3]; if (m[3].length === 2) a += a < 30 ? 2000 : 1900; return serialDeData(+m[1], +m[2], a); }
+// número com separador de milhar (1.500) ou com R$: o Excel entende como número e mantém a aparência digitada
+function lerNumFormatado(s) { s = String(s).trim(); if (!/^(R\$\s?)?-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s) && !/^R\$\s?-?\d+(,\d+)?$/.test(s)) return null; return Number(s.replace(/^R\$\s?/, "").replace(/\./g, "").replace(",", ".")); }
 function lerNumBR(s) { s = String(s).trim(); if (/^-?\d+(,\d+)?$/.test(s)) return Number(s.replace(",", ".")); if (/^-?\d+\.\d+$/.test(s)) return Number(s); return null; }
 
 // =============== componente: janela do Excel online ===============
@@ -382,17 +394,23 @@ class Janela {
   cancelarAnimacoes() { this.geracao++; } // qualquer animação em andamento para no próximo w()
   reset() {
     this.folhas = {};
-    this.cfg.abas.forEach((a) => (this.folhas[a.nome] = { raw: { ...a.dados }, fmt: JSON.parse(JSON.stringify(a.fmt || {})) }));
+    this.cfg.abas.forEach((a) => {
+      const raw = { ...a.dados }, fmt = JSON.parse(JSON.stringify(a.fmt || {}));
+      Object.entries(raw).forEach(([k, v]) => { const d = typeof v === "string" ? lerData(v) : null; if (d !== null) { raw[k] = d; fmt[k] = { ...(fmt[k] || {}), data: true }; } });
+      this.folhas[a.nome] = { raw, fmt };
+    });
+    this.hist = []; this.refazerPilha = []; this.extras = [];
     this.ordem = this.cfg.abas.map((a) => a.nome);
     this.contPlanilha = this.cfg.proxPlanilha || this.ordem.length + 1;
     this.ativa = this.cfg.abas[0].nome; this.renderAbas(); this.zoom = 100; this.sel = { a: "A1", b: "A1" };
-    this.editando = false; this.grafOn = false;
+    this.editando = false; this.grafOn = false; $(".cellin", this.el).classList.remove("ed");
     $(".graf", this.el).classList.remove("on", "cresce");
     $(".caderno", this.el).classList.remove("on");
     this.fecharPainel(); this.fecharMenu(); this.fecharBloco(); this.dialogo(null);
     this.baixados = []; $(".baixa", this.el).classList.remove("on");
     this.setModo(this.cfg.modo || "online", this.cfg.nome, false);
-    this.spot(null); this.balao(null); this.limparDestaque();
+    this.spot(null); this.balao(null); this.limparDestaque(); $(".key", this.el).classList.remove("on");
+    $(".xo-grade", this.el).scrollTop = 0;
     this.render();
   }
   f() { return this.folhas[this.ativa]; }
@@ -473,8 +491,13 @@ class Janela {
     if (r === undefined || r === "") return "";
     if (typeof r === "number") return r;
     if (r.startsWith("=")) return this.calc(r.slice(1).toUpperCase());
+    if (r.startsWith("'")) return r.slice(1); // apóstrofo: "guarde como texto"
     return r;
   }
+  // o que aparece na célula
+  mostrar(a) { const v = this.valor(a), k = this.f().fmt[a] || {}; if (v === "") return ""; if (typeof v === "number") return k.data ? dataDeSerial(v) : k.vis ? k.vis : fmtNum(v); return v; }
+  // o que aparece na Barra de Fórmulas (e ao editar com F2)
+  textoBarra(a) { const r = this.f().raw[a], k = this.f().fmt[a] || {}; if (r === undefined) return ""; if (typeof r === "number") return k.data ? dataDeSerial(r) : fmtNum(r); return r; }
   num(t) { if (/^[A-Z]\d+$/.test(t)) { const v = this.valor(t); return typeof v === "number" ? v : 0; } return Number(t.replace(",", ".")); }
   calc(s) { // mini motor: SOMA(intervalo) e uma conta simples entre dois termos
     let m = s.match(/^SOMA\(([A-Z]\d+):([A-Z]\d+)\)$/);
@@ -483,8 +506,113 @@ class Janela {
     if (m) { const x = this.num(m[1]), y = this.num(m[3]); return m[2] === "+" ? x + y : m[2] === "-" ? x - y : m[2] === "*" ? x * y : y === 0 ? "#DIV/0!" : x / y; }
     return "#NOME?";
   }
-  celulasSel() { return celulas(this.sel.a, this.sel.b); }
-  setSel(a, b = a) { this.sel = { a, b }; this.render(); const L = limites(a, b); if (!(L.r1 === 1 && L.r2 === this.nlin)) this.mostrarCelula(b); } // coluna inteira não rola
+  intervalos() { return [...this.extras, this.sel]; }
+  celulasSel() { const s = new Set(); this.intervalos().forEach((r) => celulas(r.a, r.b).forEach((c) => s.add(c))); return [...s]; }
+  rotuloSel() { return this.intervalos().map((r) => rotulo(r.a, r.b)).join(";"); }
+  // manter = true: não apaga as outras áreas (Ctrl e Shift)
+  setSel(a, b = a, manter = false) { if (!manter) this.extras = []; this.sel = { a, b }; this.render(); const L = limites(a, b); if (!(L.r1 === 1 && L.r2 === this.nlin)) this.mostrarCelula(b); } // coluna inteira não rola
+  adicionarSel(a, b = a) { this.extras.push({ ...this.sel }); this.setSel(a, b, true); } // Ctrl+clique
+  emitSel(extra = {}) { this.emit({ tipo: "sel", ...this.sel, extras: this.extras.map((r) => ({ ...r })), rot: this.rotuloSel(), ...extra }); }
+  // ----- navegação pelo teclado -----
+  cheia(c, r) { return c >= 0 && c < COLS.length && r >= 1 && r <= this.nlin && this.valor(COLS[c] + r) !== ""; }
+  salto(a, dc, dr) { // Ctrl+seta: pula até a borda do bloco de dados
+    const [c, r] = partes(a), dentro = (c, r) => c >= 0 && c < COLS.length && r >= 1 && r <= this.nlin;
+    let nc = c + dc, nr = r + dr;
+    if (!dentro(nc, nr)) return a;
+    if (this.cheia(c, r) && this.cheia(nc, nr)) { while (this.cheia(nc + dc, nr + dr)) { nc += dc; nr += dr; } return COLS[nc] + nr; }
+    while (!this.cheia(nc, nr) && dentro(nc + dc, nr + dr)) { nc += dc; nr += dr; }
+    return COLS[nc] + nr;
+  }
+  ultimaUsada() { let mc = 0, mr = 1; Object.keys(this.f().raw).forEach((k) => { if (this.valor(k) === "") return; const [c, r] = partes(k); mc = Math.max(mc, c); mr = Math.max(mr, r); }); return COLS[mc] + mr; }
+  regiaoAtual(a) { // a "tabela" em volta da célula: o que Ctrl+A pega primeiro
+    const [c, r] = partes(a), L = { c1: c, c2: c, r1: r, r2: r };
+    const tem = (c1, c2, r1, r2) => { for (let rr = r1; rr <= r2; rr++) for (let cc = c1; cc <= c2; cc++) if (this.cheia(cc, rr)) return true; return false; };
+    let mudou = true;
+    while (mudou) {
+      mudou = false;
+      if (L.r1 > 1 && tem(L.c1 - 1, L.c2 + 1, L.r1 - 1, L.r1 - 1)) { L.r1--; mudou = true; }
+      if (L.r2 < this.nlin && tem(L.c1 - 1, L.c2 + 1, L.r2 + 1, L.r2 + 1)) { L.r2++; mudou = true; }
+      if (L.c1 > 0 && tem(L.c1 - 1, L.c1 - 1, L.r1 - 1, L.r2 + 1)) { L.c1--; mudou = true; }
+      if (L.c2 < COLS.length - 1 && tem(L.c2 + 1, L.c2 + 1, L.r1 - 1, L.r2 + 1)) { L.c2++; mudou = true; }
+    }
+    return L;
+  }
+  selecionarTudo() { // 1º Ctrl+A: a tabela; 2º Ctrl+A (ou fora de uma tabela): a planilha inteira
+    const L = this.regiaoAtual(this.sel.a), a = COLS[L.c1] + L.r1, b = COLS[L.c2] + L.r2, atual = rotulo(this.sel.a, this.sel.b);
+    const trivial = a === b && !this.cheia(L.c1, L.r1);
+    if (!trivial && atual !== rotulo(a, b)) this.setSel(a, b);
+    else this.setSel("A1", COLS[COLS.length - 1] + this.nlin);
+  }
+  // executa uma tecla de atalho (usado pelo teclado de verdade e pelas animações)
+  acaoTecla(key, ctrl, shift) {
+    if (key.startsWith("Arrow") || key === "Home") this.colTab = null;
+    const k = key.length === 1 ? key.toLowerCase() : key, combo = (ctrl ? "Ctrl+" : "") + (shift ? "Shift+" : "") + (k.length === 1 ? k.toUpperCase() : k);
+    const SETAS = { ArrowDown: [0, 1], ArrowUp: [0, -1], ArrowRight: [1, 0], ArrowLeft: [-1, 0] };
+    if (SETAS[k]) {
+      const [dc, dr] = SETAS[k];
+      if (shift) { const [c, r] = partes(this.sel.b), alvo = ctrl ? this.salto(this.sel.b, dc, dr) : COLS[Math.max(0, Math.min(COLS.length - 1, c + dc))] + Math.max(1, Math.min(this.nlin, r + dr)); this.setSel(this.sel.a, alvo); }
+      else if (ctrl) this.setSel(this.salto(this.sel.a, dc, dr));
+      else { const [c, r] = partes(this.sel.a); this.setSel(COLS[Math.max(0, Math.min(COLS.length - 1, c + dc))] + Math.max(1, Math.min(this.nlin, r + dr))); }
+      if (ctrl) { const [c, r] = partes(this.sel.b); if (!this.cheia(c, r) && ((dr === 1 && r === this.nlin) || (dc === 1 && c === COLS.length - 1))) this.toast("Fim da grade de treino. No Excel de verdade você iria até a " + (dr ? "linha <b>1.048.576</b>" : "coluna <b>XFD</b>") + "!"); }
+      this.emitSel({ combo }); return true;
+    }
+    if (ctrl && k === "Home") { this.setSel("A1"); this.emitSel({ combo }); return true; }
+    if (ctrl && k === "End") { this.setSel(this.ultimaUsada()); this.emitSel({ combo }); return true; }
+    if (k === "Home") { this.setSel("A" + partes(this.sel.a)[1]); this.emitSel({ combo }); return true; }
+    if (ctrl && k === "a") { this.selecionarTudo(); this.emitSel({ combo }); return true; }
+    if (ctrl && k === "z") { const ok = this.desfazer(); this.emit({ tipo: "desfazer", ok, combo }); return true; }
+    if (ctrl && k === "y") { const ok = this.refazer(); this.emit({ tipo: "refazer", ok, combo }); return true; }
+    if (k === "F2") { this.editarCelula(); return true; }
+    if (k === "Delete") { this.apagarSel(); return true; }
+    if (k === "Backspace") { this.limparEEditar(); return true; }
+    return false;
+  }
+  // ----- editar o que já existe -----
+  editarCelula() { // F2 ou dois cliques: o cursor entra na célula sem apagar o conteúdo
+    const a = this.sel.a;
+    if (!this.podeEditar(a)) { this.toast(this.msgTravada); this.emit({ tipo: "travada", a }); return; }
+    const inp = $(".cellin", this.el), txt = this.textoBarra(a);
+    this.editando = true; this.modoF2 = true; inp.value = txt; inp.classList.add("ed");
+    const t = this.td(a); t.classList.add("edit"); t.textContent = txt;
+    inp.focus({ preventScroll: true }); inp.setSelectionRange(txt.length, txt.length);
+    this.emit({ tipo: "f2", a });
+  }
+  limparEEditar() { // Backspace: limpa a célula e já entra para digitar
+    const a = this.sel.a;
+    if (!this.podeEditar(a)) { this.toast(this.msgTravada); this.emit({ tipo: "travada", a }); return; }
+    this.editando = true; this.modoF2 = false; $(".cellin", this.el).value = ""; $(".cellin", this.el).classList.add("ed");
+    const t = this.td(a); t.classList.add("edit"); t.textContent = ""; $(".fb", this.el).textContent = "";
+  }
+  apagarSel() { // Delete: apaga o conteúdo de tudo o que está selecionado (a formatação fica)
+    const cs = this.celulasSel();
+    if (cs.some((a) => !this.podeEditar(a))) { this.toast(this.msgTravada); this.emit({ tipo: "travada", a: this.sel.a }); return; }
+    const f = this.f(), tinha = cs.filter((a) => f.raw[a] !== undefined);
+    if (tinha.length) { this.guardar(); tinha.forEach((a) => delete f.raw[a]); this.render(); this.indicarSalvando(); }
+    this.emit({ tipo: "apagar", cells: cs, apagadas: tinha, rot: this.rotuloSel() });
+  }
+  // ----- histórico: Ctrl+Z / Ctrl+Y -----
+  foto(aba = this.ativa) { const f = this.folhas[aba]; return { aba, raw: JSON.parse(JSON.stringify(f.raw)), fmt: JSON.parse(JSON.stringify(f.fmt)), sel: { ...this.sel } }; }
+  guardar() { this.hist.push(this.foto()); if (this.hist.length > 60) this.hist.shift(); this.refazerPilha = []; this.atualizarDesfazer(); }
+  restaurar(ft) { const f = this.folhas[ft.aba]; if (!f) return; f.raw = ft.raw; f.fmt = ft.fmt; this.ativa = ft.aba; this.extras = []; this.sel = ft.sel; this.render(); this.mostrarCelula(this.sel.a); this.indicarSalvando(); }
+  desfazer() { if (this.editando) this.cancelarEdicao(); const ft = this.hist.pop(); if (!ft) { this.toast("Não há nada para desfazer."); return false; } this.refazerPilha.push(this.foto(ft.aba)); this.restaurar(ft); this.atualizarDesfazer(); return true; }
+  refazer() { const ft = this.refazerPilha.pop(); if (!ft) { this.toast("Não há nada para refazer."); return false; } this.hist.push(this.foto(ft.aba)); this.restaurar(ft); this.atualizarDesfazer(); return true; }
+  atualizarDesfazer() { const d = $('[data-cmd="desfazer"]', this.el), r = $('[data-cmd="refazer"]', this.el); if (d) d.classList.toggle("off", !this.hist.length); if (r) r.classList.toggle("off", !this.refazerPilha.length); }
+  // grava o que foi digitado, interpretando como o Excel: data, número ou texto
+  gravarTexto(a, v) {
+    const f = this.f(), antes = JSON.stringify([f.raw[a], f.fmt[a] || {}]);
+    const k = { ...(f.fmt[a] || {}) }; delete k.data; delete k.vis;
+    let raw;
+    if (v === "") raw = undefined;
+    else if (v.startsWith("=") || v.startsWith("'")) raw = v;
+    else {
+      const d = lerData(v), m = lerNumFormatado(v), n = lerNumBR(v);
+      if (d !== null) { raw = d; k.data = true; } else if (m !== null) { raw = m; k.vis = v; } else if (n !== null) raw = n; else raw = v;
+    }
+    if (antes !== JSON.stringify([raw, k])) this.guardar();
+    if (raw === undefined) delete f.raw[a]; else f.raw[a] = raw;
+    if (Object.keys(k).length) f.fmt[a] = k; else delete f.fmt[a];
+    this.render(); this.indicarSalvando();
+  }
   mostrarCelula(a) { // rola a grade para a célula ficar à vista (como o Excel faz)
     const g = $(".xo-grade", this.el), t = this.td(a); if (!g || !t) return;
     const topo = t.offsetTop - 24, base = t.offsetTop + t.offsetHeight - g.clientHeight + 4;
@@ -517,9 +645,9 @@ class Janela {
     inp.addEventListener("mouseup", (ev) => ev.preventDefault(), { once: true }); // o clique que abriu não desfaz a seleção do texto
     inp.focus(); inp.select();
   }
-  trocarAba(nome) { this.ativa = nome; this.sel = { a: "A1", b: "A1" }; this.render(); }
+  trocarAba(nome) { this.ativa = nome; this.sel = { a: "A1", b: "A1" }; this.extras = []; this.render(); }
   setZoom(z) { this.zoom = Math.max(50, Math.min(200, z)); this.render(); }
-  setValor(a, v) { this.f().raw[a] = v; this.render(); this.indicarSalvando(); }
+  setValor(a, v) { this.guardar(); this.f().raw[a] = v; this.render(); this.indicarSalvando(); }
   // ----- salvar: Excel online (automático) x Excel instalado -----
   setModo(modo, nome, autosave = false) {
     this.modo = modo; this.autosave = autosave; this.nomeArq = nome; clearTimeout(this._ts);
@@ -572,7 +700,7 @@ class Janela {
     let ultL = 0, ultC = 0;
     Object.keys(this.f().raw).forEach((a) => { const [c, r] = partes(a); ultL = Math.max(ultL, r); ultC = Math.max(ultC, c); });
     const linhas = [];
-    for (let r = 1; r <= ultL; r++) { const l = []; for (let c = 0; c <= ultC; c++) { const v = this.valor(COLS[c] + r); l.push(typeof v === "number" ? fmtNum(v) : v); } linhas.push(l.join(";")); }
+    for (let r = 1; r <= ultL; r++) { const l = []; for (let c = 0; c <= ultC; c++) { const v = this.valor(COLS[c] + r); l.push(typeof v === "number" ? this.mostrar(COLS[c] + r) : v); } linhas.push(l.join(";")); }
     return linhas.join("\n");
   }
   mostrarCSV() {
@@ -585,6 +713,7 @@ class Janela {
   dialogo(html) { const d = $(".dlg", this.el); if (!html) { d.classList.remove("on"); return; } d.innerHTML = html; d.classList.add("on"); }
   aplicar(cmd) {
     if (!FORMATOS.includes(cmd)) return false;
+    this.guardar();
     const f = this.f(), cs = this.celulasSel(), todos = cs.every((a) => f.fmt[a] && f.fmt[a][cmd]);
     cs.forEach((a) => { f.fmt[a] = f.fmt[a] || {}; f.fmt[a][cmd] = !todos; });
     this.render(); return true;
@@ -596,17 +725,16 @@ class Janela {
     this.el.style.setProperty("--z", z);
     $$("col", this.el).forEach((c) => (c.style.width = (c.dataset.col === "rh" ? 36 : larg[c.dataset.col] || 72) * z + "px"));
     $$(".g td", this.el).forEach((td) => {
-      const a = td.dataset.a, v = this.valor(a), k = f.fmt[a] || {};
-      td.textContent = v === "" ? "" : typeof v === "number" ? fmtNum(v) : v;
-      td.className = [typeof v === "number" ? "num" : "", k.neg ? "neg" : "", k.ita ? "ita" : "", k.sub ? "sub" : "", k.fill ? "fill" : "", td.classList.contains("guia") ? "guia" : ""].join(" ").trim();
+      const a = td.dataset.a, v = this.valor(a), k = f.fmt[a] || {}, r = f.raw[a];
+      td.textContent = this.mostrar(a);
+      td.className = [typeof v === "number" ? "num" : "", typeof r === "string" && /^'\d+$/.test(r) ? "txtnum" : "", k.neg ? "neg" : "", k.ita ? "ita" : "", k.sub ? "sub" : "", k.fill ? "fill" : "", td.classList.contains("guia") ? "guia" : ""].join(" ").trim();
     });
-    const cs = this.celulasSel(), L = limites(this.sel.a, this.sel.b);
+    const cs = this.celulasSel(), LL = this.intervalos().map((r) => limites(r.a, r.b));
     cs.forEach((a) => { if (a !== this.sel.a) this.td(a).classList.add("insel"); });
-    $$(".g th[data-c]", this.el).forEach((th) => { const i = COLS.indexOf(th.dataset.c); th.classList.toggle("on", i >= L.c1 && i <= L.c2); });
-    $$(".g th[data-r]", this.el).forEach((th) => { const r = +th.dataset.r; th.classList.toggle("on", r >= L.r1 && r <= L.r2); });
+    $$(".g th[data-c]", this.el).forEach((th) => { const i = COLS.indexOf(th.dataset.c); th.classList.toggle("on", LL.some((L) => i >= L.c1 && i <= L.c2)); });
+    $$(".g th[data-r]", this.el).forEach((th) => { const r = +th.dataset.r; th.classList.toggle("on", LL.some((L) => r >= L.r1 && r <= L.r2)); });
     $(".nb", this.el).textContent = this.sel.a;
-    const r = f.raw[this.sel.a];
-    $(".fb", this.el).textContent = r === undefined ? "" : typeof r === "number" ? fmtNum(r) : r;
+    $(".fb", this.el).textContent = this.textoBarra(this.sel.a);
     $$(".tabx", this.el).forEach((t) => t.classList.toggle("on", t.dataset.aba === this.ativa));
     const vals = cs.map((a) => this.valor(a)).filter((v) => v !== ""), nums = vals.filter((v) => typeof v === "number");
     let st = "";
@@ -619,7 +747,7 @@ class Janela {
     $(".trilho i", this.el).style.left = Math.max(0, Math.min(76, ((this.zoom - 50) / 150) * 76)) + "px";
     const k = f.fmt[this.sel.a] || {};
     FORMATOS.forEach((c) => { if (c !== "fill") $('[data-cmd="' + c + '"]', this.el).classList.toggle("on", !!k[c]); });
-    this.posSel(); this.desenhaGrafico();
+    this.atualizarDesfazer(); this.posSel(); this.desenhaGrafico();
   }
   posSel() {
     const L = limites(this.sel.a, this.sel.b), tl = this.td(COLS[L.c1] + L.r1), br = this.td(COLS[L.c2] + L.r2), box = $(".selbox", this.el);
@@ -653,17 +781,15 @@ class Janela {
   }
   // ----- interação real (modo exercício) -----
   emit(ev) { this.aoEvento && this.aoEvento(ev, this); }
-  focarEntrada() { if (!this.editaveis) return; const inp = $(".cellin", this.el); inp.value = ""; this.posSel(); inp.focus({ preventScroll: true }); }
+  focarEntrada() { if (!this.editaveis) return; const inp = $(".cellin", this.el); if (!this.editando) inp.value = ""; this.posSel(); inp.focus({ preventScroll: true }); }
   commitEdicao() {
     if (!this.editando) return;
-    const inp = $(".cellin", this.el), a = this.sel.a, v = inp.value.trim();
-    this.editando = false; inp.value = "";
-    const n = lerNumBR(v);
-    if (v === "") delete this.f().raw[a]; else this.f().raw[a] = n !== null ? n : v;
-    this.render(); this.flashFormulas(); this.indicarSalvando();
-    this.emit({ tipo: "edit", a, raw: this.f().raw[a], aba: this.ativa });
+    const inp = $(".cellin", this.el), a = this.sel.a, v = inp.value.trim(), f2 = this.modoF2;
+    this.editando = false; this.modoF2 = false; inp.value = ""; inp.classList.remove("ed");
+    this.gravarTexto(a, v); this.flashFormulas();
+    this.emit({ tipo: "edit", a, raw: this.f().raw[a], texto: v, f2, aba: this.ativa });
   }
-  cancelarEdicao() { if (!this.editando) return; this.editando = false; $(".cellin", this.el).value = ""; this.render(); }
+  cancelarEdicao() { if (!this.editando) return; this.editando = false; this.modoF2 = false; $(".cellin", this.el).value = ""; $(".cellin", this.el).classList.remove("ed"); this.render(); this.emit({ tipo: "cancelar", a: this.sel.a }); }
   mover(dc, dr) { const [c, r] = partes(this.sel.a); const nc = Math.max(0, Math.min(COLS.length - 1, c + dc)), nr = Math.max(1, Math.min(this.nlin, r + dr)); this.setSel(COLS[nc] + nr); this.focarEntrada(); }
   ligar() {
     const el = this.el, inp = $(".cellin", el);
@@ -673,25 +799,27 @@ class Janela {
       if (td) {
         ev.preventDefault();
         this.commitEdicao();
-        this.arrastando = true;
-        if (ev.shiftKey) this.setSel(this.sel.a, td.dataset.a); else this.setSel(td.dataset.a);
+        this.arrastando = true; this.colTab = null;
+        if (ev.shiftKey) this.setSel(this.sel.a, td.dataset.a, true); else if (ev.ctrlKey || ev.metaKey) this.adicionarSel(td.dataset.a); else this.setSel(td.dataset.a);
         this.focarEntrada();
       }
       const thc = ev.target.closest(".g th[data-c]"), thr = ev.target.closest(".g th[data-r]");
       if (thc || thr) this.commitEdicao();
-      if (thc) this.setSel(thc.dataset.c + "1", thc.dataset.c + this.nlin);
-      if (thr) this.setSel("A" + thr.dataset.r, COLS[COLS.length - 1] + thr.dataset.r);
+      const somar = ev.ctrlKey || ev.metaKey, sel = (a, b) => (somar ? this.adicionarSel(a, b) : this.setSel(a, b));
+      if (thc) sel(thc.dataset.c + "1", thc.dataset.c + this.nlin);
+      if (thr) sel("A" + thr.dataset.r, COLS[COLS.length - 1] + thr.dataset.r);
+      if (ev.target.closest(".g th.corner")) { this.commitEdicao(); this.setSel("A1", COLS[COLS.length - 1] + this.nlin); this.emitSel({ canto: true }); if (this.editaveis) this.focarEntrada(); }
       if (z) this.emit({ tipo: "zona", zona: z.dataset.z });
-      if (thc || thr) this.emit({ tipo: "sel", ...this.sel });
+      if (thc || thr) this.emitSel();
       if (z && z.dataset.z === "caixa-nome" && !ev.target.closest("input")) { ev.preventDefault(); this.commitEdicao(); this.abrirCaixaNome(); }
     });
     document.addEventListener("pointermove", (ev) => {
       if (!this.arrastando) return;
       const t = document.elementFromPoint(ev.clientX, ev.clientY);
       const td = t && t.closest && t.closest(".g td");
-      if (td && el.contains(td) && td.dataset.a !== this.sel.b) this.setSel(this.sel.a, td.dataset.a);
+      if (td && el.contains(td) && td.dataset.a !== this.sel.b) this.setSel(this.sel.a, td.dataset.a, true);
     });
-    document.addEventListener("pointerup", () => { if (this.arrastando) { this.arrastando = false; this.emit({ tipo: "sel", ...this.sel }); if (this.editaveis) inp.focus({ preventScroll: true }); } });
+    document.addEventListener("pointerup", () => { if (this.arrastando) { this.arrastando = false; this.emitSel(); if (this.editaveis) inp.focus({ preventScroll: true }); } });
     // digitação na célula selecionada
     inp.addEventListener("input", () => {
       const a = this.sel.a;
@@ -699,23 +827,34 @@ class Janela {
         if (!this.podeEditar(a)) { inp.value = ""; this.toast(this.msgTravada); this.emit({ tipo: "travada", a }); return; }
         this.editando = true;
       }
-      const t = this.td(a); t.classList.add("edit"); t.textContent = inp.value; $(".fb", el).textContent = inp.value;
+      const t = this.td(a); t.classList.add("edit"); t.textContent = inp.value; $(".fb", el).textContent = inp.value; inp.classList.add("ed");
     });
     inp.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter") { ev.preventDefault(); const ed = this.editando; this.commitEdicao(); this.mover(0, ev.shiftKey ? -1 : 1); if (!ed) this.emit({ tipo: "sel", ...this.sel }); return; }
-      if (ev.key === "Tab") { ev.preventDefault(); this.commitEdicao(); this.mover(1, 0); return; }
+      if (ev.key === "Enter") {
+        ev.preventDefault(); const ed = this.editando; this.commitEdicao();
+        // depois de uma sequência de Tab, o Enter volta para a coluna onde você começou (como no Excel)
+        if (!ev.shiftKey && this.colTab != null) { const r = partes(this.sel.a)[1]; this.setSel(COLS[this.colTab] + Math.min(this.nlin, r + 1)); this.colTab = null; this.focarEntrada(); }
+        else this.mover(0, ev.shiftKey ? -1 : 1);
+        if (!ed) this.emitSel(); return;
+      }
+      if (ev.key === "Tab") { ev.preventDefault(); if (this.colTab == null) this.colTab = partes(this.sel.a)[0]; this.commitEdicao(); this.mover(1, 0); return; }
       if (ev.key === "Escape") { this.cancelarEdicao(); return; }
-      if (!this.editando && ev.key.startsWith("Arrow")) { ev.preventDefault(); this.mover(ev.key === "ArrowRight" ? 1 : ev.key === "ArrowLeft" ? -1 : 0, ev.key === "ArrowDown" ? 1 : ev.key === "ArrowUp" ? -1 : 0); this.emit({ tipo: "sel", ...this.sel }); }
+      if (!this.editando && this.acaoTecla(ev.key, ev.ctrlKey || ev.metaKey, ev.shiftKey)) { ev.preventDefault(); if (!this.editando) this.focarEntrada(); }
     });
     inp.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== inp) this.commitEdicao(); }, 120));
     el.addEventListener("dblclick", (ev) => { const t = ev.target.closest(".tabx"); if (t && !$(".tabin", t)) { this.iniciarRenomear(t.dataset.aba); return; } });
     el.addEventListener("contextmenu", (ev) => { const t = ev.target.closest(".tabx"); if (!t) return; ev.preventDefault(); this.abrirMenu(t.dataset.aba, ev.clientX, ev.clientY); });
     document.addEventListener("pointerdown", (ev) => { if (!ev.target.closest || !ev.target.closest(".menu")) this.fecharMenu(); });
-    el.addEventListener("dblclick", (ev) => { if (ev.target.closest(".g td") && !this.editaveis) this.toast("Nesta cápsula a gente só explora a tela. Digitar nas células fica para o <b>Módulo 1</b>."); });
+    el.addEventListener("dblclick", (ev) => {
+      if (!ev.target.closest(".g td")) return;
+      if (!this.editaveis) this.toast("Nesta cápsula a gente só explora a tela. Digitar nas células fica para o <b>Módulo 1</b>.");
+      else this.editarCelula();
+    });
     el.addEventListener("click", (ev) => {
       const b = ev.target.closest("[data-cmd]");
       if (b) {
         const cmd = b.dataset.cmd;
+        if (cmd === "desfazer" || cmd === "refazer") { this.commitEdicao(); const ok = this[cmd](); this.emit({ tipo: cmd, ok, botao: true }); if (this.editaveis) this.focarEntrada(); return; }
         if (!this.aplicar(cmd)) this.toast("<b>" + b.title + "</b>: você vai usar esse botão no <b>Módulo " + MODULO_CMD[cmd] + "</b>. Por enquanto funcionam N, I, S e Cor de Preenchimento.");
         this.emit({ tipo: "cmd", cmd }); return;
       }
@@ -737,6 +876,7 @@ class Janela {
       if (ev.target.closest("[data-nav]")) { this.toast("Essas setas rolam as abas quando o arquivo tem muitas abas."); return; }
       const zb = ev.target.closest("[data-zoom]");
       if (zb) { this.setZoom(this.zoom + (zb.dataset.zoom === "+" ? 10 : -10)); this.emit({ tipo: "zoom", zoom: this.zoom }); return; }
+      if (ev.target.closest(".fb") && this.editaveis) { this.toast("No Excel de verdade dá para corrigir aqui na <b>Barra de Fórmulas</b> também. No treino, use <kbd>F2</kbd> ou dois cliques na célula."); return; }
       if (ev.target.closest(".fxl")) this.toast("O <b>fx</b> abre o assistente de funções. Vamos usar no <b>Módulo 4</b>.");
     });
   }
@@ -832,6 +972,34 @@ class Janela {
     await this.w(300); await this.tecla("Enter ⏎", 450);
     nb.classList.remove("editando"); this.irPara(txt); await this.w(500);
   }
+  async atalho(nome, key, ctrl = false, shift = false, ms = 650) { // mostra a tecla e executa
+    const k = $(".key", this.el); k.textContent = nome; k.classList.add("on"); await this.w(ms * 0.6);
+    this.acaoTecla(key, ctrl, shift); await this.w(ms * 0.4); k.classList.remove("on"); await this.w(250);
+  }
+  async clicarCom(mod, a) { // Shift+clique ou Ctrl+clique
+    const k = $(".key", this.el); k.textContent = mod + " (segurando)"; k.classList.add("on");
+    await this.moverCursor(a); this.anel();
+    if (mod === "Shift") this.setSel(this.sel.a, a, true); else this.adicionarSel(a);
+    await this.w(500); k.classList.remove("on"); await this.w(250);
+  }
+  async arrastarCtrl(a, b) {
+    const k = $(".key", this.el); k.textContent = "Ctrl (segurando)"; k.classList.add("on");
+    await this.moverCursor(a); this.anel(); this.adicionarSel(a); await this.w(250);
+    const [c1, r1] = partes(a), [c2, r2] = partes(b), n = Math.max(Math.abs(c2 - c1), Math.abs(r2 - r1));
+    for (let i = 1; i <= n; i++) { const c = COLS[Math.round(c1 + ((c2 - c1) * i) / n)], r = Math.round(r1 + ((r2 - r1) * i) / n); await this.moverCursor(c + r, true); this.setSel(a, c + r, true); }
+    await this.w(400); k.classList.remove("on"); await this.w(250);
+  }
+  async editarAnim(a, apagar, acrescentar, vel = 120) { // F2: corrige o fim do texto sem redigitar
+    await this.tecla("F2", 500);
+    const t = this.td(a), fb = $(".fb", this.el); let s = this.textoBarra(a); t.classList.add("edit");
+    const mostra = () => { t.innerHTML = ""; t.append(s); const c = document.createElement("span"); c.className = "caret"; t.append(c); fb.textContent = s; };
+    mostra(); await this.w(500);
+    for (let i = 0; i < apagar; i++) { s = s.slice(0, -1); mostra(); await this.w(vel); }
+    for (const ch of acrescentar) { s += ch; mostra(); await this.w(vel); }
+    await this.w(350); await this.tecla("Enter ⏎", 500); this.gravarTexto(a, s);
+  }
+  async digitarTab(a, texto, vel = 100) { await this.digitar(a, texto, vel); await this.tecla("Tab ⇥", 450); this.gravarTexto(a, texto); const [c, r] = partes(a); this.setSel(COLS[Math.min(COLS.length - 1, c + 1)] + r); }
+  async digitarTexto(a, texto, vel = 110) { await this.digitar(a, texto, vel); await this.tecla("Enter ⏎", 500); this.gravarTexto(a, texto); }
   async tecla(nome, ms = 700) { const k = $(".key", this.el); k.textContent = nome; k.classList.add("on"); await this.w(ms); k.classList.remove("on"); }
   async digitar(a, texto, vel = 110) {
     const t = this.td(a); t.classList.add("edit"); let s = "";

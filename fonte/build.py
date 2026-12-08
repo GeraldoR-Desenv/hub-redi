@@ -45,6 +45,11 @@ CURSOS = [
             "Salvar no Excel online e no instalado (Ctrl+B)",
             "Quando usar .xlsx, .csv e .pdf",
             "Criar e baixar o seu primeiro arquivo no Excel de verdade",
+            "Ler endereços de células e ir direto a qualquer uma pela Caixa de Nome",
+            "Selecionar com Shift, Ctrl e Ctrl+A",
+            "Digitar e corrigir com Tab, F2, Esc, Delete e Ctrl+Z",
+            "Entender texto, número e data (e não perder o zero do CEP)",
+            "Atravessar listas grandes com Ctrl+setas, Ctrl+Home e Ctrl+End",
         ],
         "para_quem": [
             "Quem nunca abriu o Excel ou abre com medo",
@@ -79,11 +84,26 @@ CURSOS = [
                 "aulas": [
                     {"arq": "1-1-linhas-colunas-e-enderecos", "js": "c11.js", "num": "1.1", "titulo": "Linhas, colunas e endereços", "min": 7,
                      "desc": "Aprenda a ler endereços de células no Excel (C5, A1), selecionar linha e coluna inteiras e usar a Caixa de Nome para ir direto a uma célula. Aula grátis."},
+                    {"arq": "1-2-selecionar", "js": "c12.js", "num": "1.2", "titulo": "Selecionar", "min": 7,
+                     "desc": "Como selecionar no Excel: arrastar, Shift + clique, Ctrl + clique para áreas separadas, linha e coluna inteiras e Ctrl+A. Aula grátis e interativa."},
+                    {"arq": "1-3-digitar-editar-e-desfazer", "js": "c13.js", "num": "1.3", "titulo": "Digitar, editar e desfazer", "min": 8,
+                     "desc": "Digitar e corrigir no Excel: Enter, Tab, F2 para editar, Esc para desistir, Delete para apagar e Ctrl+Z para desfazer. Aula grátis para iniciantes."},
+                    {"arq": "1-4-tipos-de-dado", "js": "c14.js", "num": "1.4", "titulo": "Tipos de dado", "min": 8,
+                     "desc": "Texto, número ou data no Excel: por que o zero do CEP some, como usar o apóstrofo e como saber se a data foi reconhecida. Aula grátis e interativa."},
+                    {"arq": "1-5-atalhos-de-navegacao", "js": "c15.js", "num": "1.5", "titulo": "Atalhos de navegação", "min": 7,
+                     "desc": "Atalhos do Excel para navegar em listas grandes: Ctrl+setas, Ctrl+Home, Ctrl+End e Ctrl+Shift+seta para selecionar. Aula grátis e interativa."},
+                    {"arq": "mini-projeto", "id": "mini-projeto-1", "mini": "mini1.body.html", "num": "Mini projeto", "titulo": "Lista de contatos", "min": 25,
+                     "desc": "Mini projeto do Módulo 1 do curso Excel do Zero: monte uma lista de contatos no Excel online com Tab, F2, Ctrl+Z, CEP com zero e atalhos de navegação."},
                 ],
             },
         ],
     },
 ]
+
+# identificador da aula no progresso do aluno (o "id" evita que dois mini projetos tenham o mesmo)
+def aid(c, a):
+    return f'{c["slug"]}/{a.get("id", a["arq"])}'
+
 
 PERGUNTAS = [
     ("Preciso pagar alguma coisa?", "Não. Os cursos do Hub ReDi são gratuitos, sem cadastro e sem pegadinha."),
@@ -151,7 +171,7 @@ def capa(c):
 
 def card_curso(c):
     n = len(aulas(c))
-    ids = json.dumps([f'{c["slug"]}/{a["arq"]}' for a in aulas(c)])
+    ids = json.dumps([aid(c, a) for a in aulas(c)])
     return f'''<a class="curso-card" href="/{c["slug"]}/" data-busca="{c["nome"].lower()} {c["resumo"].lower()} {c["tags"]}" data-aulas='{ids}'>
   <div class="capa">{capa(c)}</div>
   <div class="corpo">
@@ -250,10 +270,10 @@ def pagina_curso(c):
     mods = ""
     for m in c["modulos"]:
         aul = "".join(
-            f'<a class="aula" href="/{c["slug"]}/modulo-{m["num"]}/{a["arq"]}" data-aula="{c["slug"]}/{a["arq"]}"><span class="ck"></span><span class="num">{a["num"]}</span><span class="tt">{a["titulo"]}</span><span class="min">{a["min"]} min</span></a>'
+            f'<a class="aula" href="/{c["slug"]}/modulo-{m["num"]}/{a["arq"]}" data-aula="{aid(c, a)}"><span class="ck"></span><span class="num">{a["num"]}</span><span class="tt">{a["titulo"]}</span><span class="min">{a["min"]} min</span></a>'
             for a in m["aulas"])
         mods += f'''<details class="modulo" open><summary><span><b>Módulo {m["num"]} · {m["nome"]}</b><small>{len(m["aulas"])} aulas · ~{sum(a["min"] for a in m["aulas"])} min</small></span></summary><p class="mdesc">{m["desc"]}</p>{aul}</details>'''
-    ids = json.dumps([f'{c["slug"]}/{a["arq"]}' for a in aulas(c)])
+    ids = json.dumps([aid(c, a) for a in aulas(c)])
     urls = json.dumps([f'/{c["slug"]}/modulo-{m["num"]}/{a["arq"]}' for m in c["modulos"] for a in m["aulas"]])
     primeira = c["modulos"][0]["aulas"][0]
     curso_ld = json.dumps({"@context": "https://schema.org", "@type": "Course", "name": c["nome"], "description": c["resumo"],
@@ -338,7 +358,7 @@ def paginas_aulas(c):
                + (f'<a href="{url(*prox)}">{prox[1]["num"]} · {prox[1]["titulo"]} ▶</a>' if prox else f'<a href="/{c["slug"]}/">Voltar ao curso ▶</a>')
                + "</div></nav>")
         rodape = nav + f'\n<p class="marca">Gostou da aula? <a href="/apoie">Apoie o Hub ReDi</a> com uma doação de qualquer valor e ajude a manter o conhecimento gratuito.<br>{AVISO_MARCA}</p>'
-        id_js = f'<script>window.CAPSULA_ID = "{c["slug"]}/{a["arq"]}";</script>\n'
+        id_js = f'<script>window.CAPSULA_ID = "{aid(c, a)}";</script>\n'
         logo = f'<div class="logo"><a href="/{c["slug"]}/">Excel <span>do Zero</span></a></div>'
         if a.get("js"):
             corpo = f'''<header>

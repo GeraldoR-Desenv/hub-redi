@@ -94,3 +94,9 @@
 .xo-fx .nb.editando{box-shadow:inset 0 0 0 2px var(--xg);background:#fff}
 .xo-fx .nb .nbtxt::after{content:"|";animation:pisca 1s steps(1) infinite;color:var(--xg)}
 @keyframes pisca{50%{opacity:0}}
+/* Módulo 1: edição visível, F2, desfazer, número guardado como texto */
+.cellin.ed{opacity:1;background:#fff;padding:0 5px;box-sizing:border-box;font:calc(14px * var(--z)) "Aptos Narrow","Segoe UI",Inter,sans-serif;box-shadow:inset 0 0 0 2px var(--xg);outline:0;pointer-events:auto;color:#111}
+.g td .caret{display:inline-block;width:1px;height:1.05em;background:#111;vertical-align:middle;margin-left:1px;animation:pisca 1s steps(1) infinite}
+.xo-botoes .rb.off{opacity:.38}
+.g td.txtnum{background-image:linear-gradient(135deg,#1e8e3e 0 4px,transparent 4px)}
+.g tr:first-child th{position:sticky;top:0;z-index:4} /* letras das colunas sempre à vista ao rolar */
